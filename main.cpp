@@ -9,7 +9,9 @@
 #include "keyhook.h"
 #include "vietkey.h"
 #include "encode.h"
+#include <ctype.h>
 #include "parse.h"
+#include "suggest_ui.h"
 
 static SharedMem sh;
 SharedMem *pShMem = &sh;           // engine cần 2 biến toàn cục này
@@ -38,7 +40,9 @@ enum { WM_TRAY = WM_APP + 1, ID_VIET = 1, ID_TELEX, ID_VNI, ID_AUTORUN, ID_EXIT,
 
 static std::wstring word;  // từ đang gõ (đúng như trên màn hình), dùng cho gõ tắt
 static std::map<std::wstring, std::wstring> macros;
-static void Reset() { engine.clearBuf(); word.clear(); }
+static bool LoadedSuggest = true;
+static std::wstring line;  // đoạn đang gõ, dùng cho gợi ý
+static void Reset() { engine.clearBuf(); word.clear(); line.clear(); HideSug(); }
 
 static std::wstring ExeDir() {
     wchar_t p[MAX_PATH]; DWORD n = GetModuleFileNameW(0, p, MAX_PATH);
@@ -497,6 +501,22 @@ static void StartSnip() {
     SetForegroundWindow(hSnip);
 }
 
+static void Accept() {
+    static INPUT in[600]; int n = 0; ZeroMemory(in, sizeof(in));
+    Hit h = hits[sel];
+    if (h.replace > line.size()) return;
+    std::wstring text = h.text.substr(0, 90), typed = line.substr(line.size() - h.replace);
+    if (typed[0] != Lower(typed[0]) && text[0] >= L'a' && text[0] <= L'z') text[0] -= 32;
+    else if (typed[0] != Lower(typed[0])) text[0] = typed[0] == 0x110 ? 0x110 : text[0];
+    for (size_t i = 0; i < h.replace; i++) { AddKey(in, n, VK_BACK, 0, 0); AddKey(in, n, VK_BACK, 0, KEYEVENTF_KEYUP); }
+    for (wchar_t t : text) {
+        AddKey(in, n, 0, t, KEYEVENTF_UNICODE); AddKey(in, n, 0, t, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+    }
+    SendInput(n, in, sizeof(INPUT));
+    line = line.substr(0, line.size() - h.replace) + text;
+    engine.clearBuf(); word.clear(); HideSug();
+}
+
 static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
     if (code != HC_ACTION || k->dwExtraInfo == MINE) return CallNextHookEx(0, code, wp, lp);
@@ -529,11 +549,19 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
             CloseHandle(CreateThread(0, 0, TranslateThread, (LPVOID)(INT_PTR)(vk == VK_F7), 0, 0));
         return 1;
     }
+    if (!hits.empty() && !ctrl && !shift && GetForegroundWindow() == lastFg) {
+        if (vk == VK_TAB) { Accept(); return 1; }
+        if (vk == VK_ESCAPE) { HideSug(); return 1; }
+        if (vk == VK_UP || vk == VK_DOWN) {
+            sel = (sel + (vk == VK_UP ? (int)hits.size() - 1 : 1)) % (int)hits.size();
+            InvalidateRect(hSug, 0, TRUE); return 1;
+        }
+    }
     HWND fg = GetForegroundWindow();
     if (fg != lastFg) { lastFg = fg; Reset(); }
     bool alt = GetAsyncKeyState(VK_MENU) < 0;
     bool win = GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0;
-    if (!sh.vietKey || ctrl || alt || win) { Reset(); return CallNextHookEx(0, code, wp, lp); }
+    if (ctrl || alt || win) { Reset(); return CallNextHookEx(0, code, wp, lp); }
     if (vk == VK_CAPITAL || vk == VK_PACKET) return CallNextHookEx(0, code, wp, lp);
 
     BYTE st[256] = {0};
@@ -567,8 +595,8 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
             return 1;
         }
     }
-    engine.process((unsigned char)c);
-    if (c != 8) engine.fixUO();
+    if (sh.vietKey) { engine.process((unsigned char)c); if (c != 8) engine.fixUO(); }
+    else { engine.backs = 0; engine.keysPushed = 0; }
 
     // Cập nhật từ đang gõ
     bool passThrough = !engine.backs && !engine.keysPushed;
@@ -579,6 +607,20 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     } else if (c == L' ' || c == L'\r' || c == L'\t' || c == L'.' || c == L',' || c == L';') word.clear();
     else if (c != 8) word += c;
     if (word.size() > 40) word.clear();
+
+    // Đoạn đang gõ: học khi xong một từ, gợi ý khi đang gõ
+    bool suggest = LoadedSuggest && !secret;
+    bool end = c == L' ' || c == L'\r' || c == L'\t' || (c < 128 && ispunct(c) && passThrough);
+    if (c == 8) { if (passThrough && !line.empty()) line.pop_back(); }
+    if (!passThrough) {
+        line.resize(line.size() > (size_t)engine.backs ? line.size() - engine.backs : 0);
+        line.append((const wchar_t *)engine.uniPush, engine.keysPushed);
+    } else if (end) {
+        if (suggest && !line.empty() && line.back() != L' ') sug.Learn(line);
+        if (c == L' ') line += c; else line.clear();
+    } else if (c != 8) line += c;
+    if (line.size() > 80) line.erase(0, line.size() - 60);
+    if (suggest) ShowSug(line); else HideSug();
     if (passThrough) return CallNextHookEx(0, code, wp, lp);
 
     int n = 0;
@@ -595,7 +637,7 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
 }
 
 static LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
-    if (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN) Reset();
+    if (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN) { lastClick = ((MSLLHOOKSTRUCT *)lp)->pt; Reset(); }
     return CallNextHookEx(0, code, wp, lp);
 }
 
@@ -627,6 +669,19 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"preview", REG_DWORD, &v, sizeof(v));
         return 0;
     }
+    if (m == WM_TIMER) { SaveDict(ExeDir()); return 0; }
+    if (m == WM_COMMAND && LOWORD(wp) == 300) {
+        LoadedSuggest = !LoadedSuggest; Reset();
+        DWORD v = LoadedSuggest;
+        RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"suggest", REG_DWORD, &v, sizeof(v));
+        return 0;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == 301) {
+        if (MessageBoxW(h, L"Xóa toàn bộ từ đã học?", L"UniKey-CN", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            DeleteFileW((ExeDir() + L"learned.dat").c_str()); Reset(); LoadDict(ExeDir());
+        }
+        return 0;
+    }
     if (m == WM_POPUP) {
         std::wstring *t = (std::wstring *)lp; source = *t; delete t;
         ShowPopup(); return 0;
@@ -648,6 +703,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         AppendMenuW(menu, AutoRun() ? MF_CHECKED : 0, ID_AUTORUN, L"Khởi động cùng Windows");
         AppendMenuW(menu, LoadSetting(L"preview", 1) ? MF_CHECKED : 0, ID_PREVIEW, L"Xem lại trước khi dán (F8)");
         AppendMenuW(menu, 0, ID_PREVIEW + 10, L"Dịch chữ trong ảnh (Ctrl+Shift+F6)");
+        AppendMenuW(menu, LoadedSuggest ? MF_CHECKED : 0, 300, L"Gợi ý và học từ (Tab để nhận)");
+        AppendMenuW(menu, 0, 301, L"Xóa dữ liệu đã học");
         AppendMenuW(menu, MF_SEPARATOR, 0, 0);
         AppendMenuW(menu, 0, ID_MACRO_EDIT, L"Sửa bảng gõ tắt");
         AppendMenuW(menu, 0, ID_MACRO_LOAD, L"Nạp lại gõ tắt");
@@ -700,6 +757,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     sc.hCursor = LoadCursor(0, IDC_CROSS); RegisterClassW(&sc);
     hMain = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, 0, 0, inst, 0);
     UpdateTray(NIM_ADD);
+    static std::wstring dir = ExeDir();
+    LoadDict(dir); LoadedSuggest = LoadSetting(L"suggest", 1) != 0;
+    WNDCLASSW gc = {}; gc.lpfnWndProc = SugProc; gc.hInstance = inst; gc.lpszClassName = L"UniKeyCNSug";
+    RegisterClassW(&gc);
+    hSug = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, gc.lpszClassName, L"",
+                           WS_POPUP | WS_BORDER, 0, 0, 0, 0, 0, 0, inst, 0);
+    CloseHandle(CreateThread(0, 0, GuardThread, &dir, 0, 0));
+    SetTimer(hMain, 1, 120000, 0);
     HHOOK kh = SetWindowsHookExW(WH_KEYBOARD_LL, KeyProc, inst, 0);
     HHOOK mh = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, inst, 0);
     if (!kh) MessageBoxW(0, L"Không bắt được bàn phím", L"UniKey-CN", MB_ICONERROR);
@@ -710,6 +775,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         TranslateMessage(&msg); DispatchMessageW(&msg);
     }
+    SaveDict(ExeDir());
     UnhookWindowsHookEx(kh); UnhookWindowsHookEx(mh);
     return 0;
 }

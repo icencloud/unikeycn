@@ -1,0 +1,82 @@
+﻿#pragma once
+// Engine gợi ý theo tần suất (từ, cụm 2-3 từ)
+#include <string>
+#include <map>
+#include <vector>
+#include <algorithm>
+
+inline wchar_t Lower(wchar_t c) {
+    if ((c >= L'A' && c <= L'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7)) return c + 32;
+    if (((c >= 0x100 && c < 0x1B0) || (c >= 0x1EA0 && c <= 0x1EF9)) && !(c & 1)) return c + 1;
+    if (c == 0x1AF) return 0x1B0;
+    return c;
+}
+// bỏ dấu + chữ thường
+inline std::wstring Fold(const std::wstring &s) {
+    static const wchar_t *G[] = {L"aàáảãạăằắẳẵặâầấẩẫậ", L"eèéẻẽẹêềếểễệ", L"iìíỉĩị",
+        L"oòóỏõọôồốổỗộơờớởỡợ", L"uùúủũụưừứửữự", L"yỳýỷỹỵ", L"dđ"};
+    std::wstring r;
+    for (wchar_t c : s) {
+        c = Lower(c);
+        for (auto g : G) if (std::wstring(g).find(c) != std::wstring::npos) { c = g[0]; break; }
+        r += c;
+    }
+    return r;
+}
+inline bool IsWord(const std::wstring &w) {
+    if (w.empty() || w.size() > 20) return false;
+    for (wchar_t c : w) { wchar_t f = Fold(std::wstring(1, c))[0]; if (f < L'a' || f > L'z') return false; }
+    return true;  // không học chuỗi có số, ký hiệu
+}
+inline std::vector<std::wstring> Split(const std::wstring &s) {
+    std::vector<std::wstring> v; std::wstring w;
+    for (wchar_t c : s + L" ") if (c != L' ') w += c; else if (!w.empty()) { v.push_back(w); w.clear(); }
+    return v;
+}
+
+struct Entry { std::wstring fold; int count; };
+struct Hit { std::wstring text; size_t replace; long score; };
+
+struct Suggester {
+    std::map<std::wstring, Entry> dict;
+    void Add(const std::wstring &t, int n) {
+        auto &e = dict[t];
+        if (e.fold.empty()) e.fold = Fold(t);
+        e.count = (std::min)(e.count + n, 100000);
+    }
+    // gọi khi vừa gõ xong một từ; line = đoạn đang gõ
+    void Learn(const std::wstring &line) {
+        auto v = Split(line); std::wstring gram;
+        for (size_t n = 1; n <= 3 && n <= v.size(); n++) {
+            std::wstring w = v[v.size() - n];
+            for (auto &c : w) c = Lower(c);
+            if (!IsWord(w)) break;
+            gram = n == 1 ? w : w + L" " + gram;
+            Add(gram, 1);
+        }
+        if (dict.size() > 30000)
+            for (auto i = dict.begin(); i != dict.end();) i = i->second.count < 2 ? dict.erase(i) : std::next(i);
+    }
+    std::vector<Hit> Query(const std::wstring &line) const {
+        std::vector<Hit> hits;
+        if (line.empty() || line.back() == L' ') return hits;
+        auto v = Split(line);
+        for (size_t n = (std::min<size_t>)(3, v.size()); n >= 1; n--) {
+            std::wstring tail = v[v.size() - n];
+            for (size_t i = v.size() - n + 1; i < v.size(); i++) tail += L" " + v[i];
+            if ((n == 1 && tail.size() < 2) || line.size() < tail.size()
+                || line.compare(line.size() - tail.size(), tail.size(), tail)) continue;
+            std::wstring f = Fold(tail);
+            for (auto &p : dict) {
+                if (p.second.count < 2 || p.second.fold.compare(0, f.size(), f) || p.first.size() < tail.size()) continue;
+                std::wstring low = tail; for (auto &c : low) c = Lower(c);
+                if (p.first == low) continue;
+                bool seen = false; for (auto &h : hits) seen |= h.text == p.first;
+                if (!seen) hits.push_back({p.first, tail.size(), p.second.count * (n == 3 ? 100L : n == 2 ? 20L : 1L)});
+            }
+        }
+        std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
+        if (hits.size() > 5) hits.resize(5);
+        return hits;
+    }
+};

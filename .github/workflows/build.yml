@@ -1,0 +1,41 @@
+name: build-unikeycn
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Show compiler toolchain
+        shell: cmd
+        run: |
+          where cl
+          cl 2>&1 | findstr /C:"Microsoft"
+
+      - name: Build (build.bat)
+        shell: cmd
+        run: call build.bat
+
+      - name: Check output
+        shell: cmd
+        run: |
+          if not exist UniKeyCN.exe (echo MISSING_EXE & exit /b 1)
+          dir UniKeyCN.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniKeyCN
+          path: |
+            UniKeyCN.exe
+            macro.txt
+          if-no-files-found: error

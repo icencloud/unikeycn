@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 --------------------------------------------------------------------------------*/
+#include "vnsyl.h"
 #include "prehdr.h"
 #include <ctype.h>
 #include <string.h>
@@ -1107,22 +1108,35 @@ int VietKey::checkEscapeVIQR(unsigned char ch)
 	}
 	return escape;
 }
-// UniKeyCN: tu dong "u" + "o moc" + c,i,m,n,p,t,u -> "u moc" (dduowng -> duong)
+// UniKeyCN: chuan hoa van (uo -> uo co moc, dat lai dau thanh)
 void VietKey::fixUO()
 {
-	if (keys < 3) return;
-	int i = keys - 3;
-	WORD a = ToUniL[buf[i]], o = ToUniL[buf[i+1]], z = ToUniL[buf[i+2]];
-	if (a != 'u' || (i > 0 && ToUniL[buf[i-1]] == 'q')) return;
-	if (o != 0x1A1 && o != 0x1EDB && o != 0x1EDD && o != 0x1EDF && o != 0x1EE1 && o != 0x1EE3) return;
-	if (!z || z > 127 || !strchr("cimnptu", (char)z)) return;
-	int uh = 0;
-	while (uh < 256 && ToUniL[uh] != 0x1B0) uh++;
-	if (uh == 256) return;
+	int start = keys;
+	while (start > 0) {
+		WORD c = ToUniL[buf[start-1]];
+		if (!((c >= 'a' && c <= 'z') || c > 127)) break;
+		start--;
+	}
+	if (keys - start < 2 || keys - start > 12) return;
+	std::wstring s;
+	for (int j = start; j < keys; j++) s += (wchar_t)ToUniL[buf[j]];
+	std::wstring t = s;
+	NormalizeSyllable(t);
+	if (t == s) return;
 	int passThrough = !backs && !keysPushed;
+	int keep = passThrough ? keys - 1 : keys - keysPushed;
 	int onScreen = passThrough ? keys - 1 : keys - keysPushed + backs;
-	int first = passThrough ? i : (i < keys - keysPushed ? i : keys - keysPushed);
-	buf[i] = (unsigned char)uh;
+	int first = keep;
+	for (int i = (int)s.size() - 1; i >= 0; i--) {
+		if (s[i] == t[i]) continue;
+		int code = 256;
+		for (int r = 0; r < 12 && code == 256; r++)  // ma nguyen am chuan cua engine
+			for (int k = 0; k < 6; k++)
+				if (ToUniL[BD[r][k]] == (WORD)t[i]) { code = BD[r][k]; break; }
+		if (code == 256) return;
+		buf[start+i] = (unsigned char)code;
+		if (start+i < first) first = start+i;
+	}
 	backs = onScreen - first;
 	keysPushed = keys - first;
 	for (int j = first, k = 0; j < keys; j++, k++)

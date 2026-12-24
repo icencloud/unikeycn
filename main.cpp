@@ -501,6 +501,24 @@ static void StartSnip() {
     SetForegroundWindow(hSnip);
 }
 
+static wchar_t Upper(wchar_t c) { return (wchar_t)(uintptr_t)CharUpperW((LPWSTR)(uintptr_t)c); }
+
+// Tìm gõ tắt: khớp đúng trước, sau đó bg -> Bg (Báo giá), BG (BÁO GIÁ)
+static bool FindMacro(const std::wstring &w, std::wstring &out) {
+    auto it = macros.find(w);
+    if (it != macros.end()) { out = it->second; return true; }
+    if (w.empty() || w[0] == Lower(w[0])) return false;
+    std::wstring low = w;
+    bool allUpper = w.size() > 1;
+    for (size_t i = 0; i < w.size(); i++) { low[i] = Lower(w[i]); if (i && w[i] == low[i]) allUpper = false; }
+    it = macros.find(low);
+    if (it == macros.end() || it->second.empty()) return false;
+    out = it->second;
+    if (allUpper) for (auto &c : out) c = Upper(c);
+    else out[0] = Upper(out[0]);
+    return true;
+}
+
 static void Accept() {
     static INPUT in[600]; int n = 0; ZeroMemory(in, sizeof(in));
     Hit h = hits[sel];
@@ -577,13 +595,13 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     wchar_t c = ch[0];
     // Gõ tắt: khi gặp dấu cách, Enter hoặc dấu câu
     if (c == L' ' || c == L'\r' || (!shift && (c == L'.' || c == L',' || c == L';')) ) {
-        auto it = macros.find(word);
-        if (it != macros.end()) {
+        std::wstring expanded;
+        if (FindMacro(word, expanded)) {
             int n = 0; ZeroMemory(in, sizeof(in));
             for (size_t i = 0; i < word.size(); i++) {
                 AddKey(in, n, VK_BACK, 0, 0); AddKey(in, n, VK_BACK, 0, KEYEVENTF_KEYUP);
             }
-            std::wstring text = it->second.substr(0, 4000);
+            std::wstring text = expanded.substr(0, 4000);
             if (c != L'\r') text += c;
             for (wchar_t t : text) {
                 AddKey(in, n, 0, t, KEYEVENTF_UNICODE);

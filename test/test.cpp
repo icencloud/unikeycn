@@ -10,7 +10,7 @@ int main(){
   BuildCodeTable(UNICODE_CHARSET,TELEX_INPUT,&sh.codeTable);
   sh.codeTable.encoding=UNICODE_UCS2; sh.codeTable.singleBackspace=1;
   VietKey k; k.setCodeTable(&sh.codeTable);
-  for(const char* in: {"tieengs Vieetj","dduwowngf","Xin chaof banj","dduowngf","truowcs","nguowif","thuowr","quown","dduongwf","DDUOWNGF"}){
+  for(const char* in: {"tieengs Vieetj","dduwowngf","Xin chaof banj","dduowngf","truowcs","nguowif","thuowr","quown","dduongwf","DDUOWNGF","tuwjowng","tuwowngj","tuwowjng","tujwowng","TUWJOWNG","nguwfoi","dduwfong","hoaf","toans","muaf","cuar","quys","gias","thuyeenf","khuyur","ddieenj","chuyeenr","hoangf"}){
     std::u32string o; k.clearBuf();
     for(const char*p=in;*p;p++){ k.process(*p); k.fixUO();
       if(k.backs||k.keysPushed){o.resize(o.size()-k.backs); for(int i=0;i<k.keysPushed;i++)o+=k.uniPush[i];}

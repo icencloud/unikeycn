@@ -620,6 +620,7 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
         if (c == L' ') line += c; else line.clear();
     } else if (c != 8) line += c;
     if (line.size() > 80) line.erase(0, line.size() - 60);
+    sug.viet = sh.vietKey != 0;
     if (suggest) ShowSug(line); else HideSug();
     if (passThrough) return CallNextHookEx(0, code, wp, lp);
 
@@ -758,7 +759,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     hMain = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, 0, 0, inst, 0);
     UpdateTray(NIM_ADD);
     static std::wstring dir = ExeDir();
-    LoadDict(dir); LoadedSuggest = LoadSetting(L"suggest", 1) != 0;
+    LoadDict(dir);
+    LoadWords(dir + L"english.txt", sug.english);
+    LoadWords(dir + L"english_common.txt", sug.common);
+    LoadedSuggest = LoadSetting(L"suggest", 1) != 0;
     WNDCLASSW gc = {}; gc.lpfnWndProc = SugProc; gc.hInstance = inst; gc.lpszClassName = L"UniKeyCNSug";
     RegisterClassW(&gc);
     hSug = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, gc.lpszClassName, L"",

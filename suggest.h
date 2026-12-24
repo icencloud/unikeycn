@@ -39,6 +39,27 @@ struct Hit { std::wstring text; size_t replace; long score; };
 
 struct Suggester {
     std::map<std::wstring, Entry> dict;
+    std::vector<std::wstring> common, english;  // english phải được sắp xếp
+    bool viet = true;
+
+    // điền thêm từ tiếng Anh sau các gợi ý cá nhân
+    void English(const std::wstring &line, std::vector<Hit> &hits) const {
+        std::wstring w = line.substr(line.find_last_of(L' ') + 1);
+        if (w.size() < (viet ? 4u : 3u)) return;  // chế độ V: chờ 4 chữ cho đỡ nhiễu
+        for (auto &c : w) { c = Lower(c); if (c < L'a' || c > L'z') return; }
+        auto add = [&](const std::wstring &t) {
+            if (hits.size() >= 5 || t.size() <= w.size() || t.compare(0, w.size(), w)) return;
+            for (auto &h : hits) if (h.text == t) return;
+            hits.push_back({t, w.size(), 0});
+        };
+        for (auto &t : common) add(t);
+        std::vector<std::wstring> more;
+        for (auto i = std::lower_bound(english.begin(), english.end(), w);
+             i != english.end() && !i->compare(0, w.size(), w); ++i) more.push_back(*i);
+        std::stable_sort(more.begin(), more.end(),  // từ ngắn trước
+            [](const std::wstring &a, const std::wstring &b) { return a.size() < b.size(); });
+        for (auto &t : more) add(t);
+    }
     void Add(const std::wstring &t, int n) {
         auto &e = dict[t];
         if (e.fold.empty()) e.fold = Fold(t);
@@ -77,6 +98,7 @@ struct Suggester {
         }
         std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
         if (hits.size() > 5) hits.resize(5);
+        English(line, hits);
         return hits;
     }
 };

@@ -62,6 +62,13 @@ static void SaveDict(const std::wstring &dir) {
     LocalFree(out.pbData);
 }
 
+static void LoadWords(const std::wstring &path, std::vector<std::wstring> &v) {
+    std::string s = ReadAll(path), w; v.clear();
+    for (char c : s + "\n")
+        if (c > ' ') w += c;
+        else if (!w.empty()) { v.emplace_back(w.begin(), w.end()); w.clear(); }
+}
+
 // Luồng phụ: kiểm tra ô đang focus. exclude.txt: mỗi dòng một tên exe
 static DWORD WINAPI GuardThread(LPVOID dirp) {
     std::wstring dir = *(std::wstring *)dirp;

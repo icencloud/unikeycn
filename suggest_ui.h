@@ -4,6 +4,8 @@
 #include <dpapi.h>
 #include <uiautomation.h>
 #include "suggest.h"
+#include "sync.h"
+static bool mine = true, syncBad = false;
 
 static Suggester sug;
 static std::vector<Hit> hits;
@@ -38,7 +40,7 @@ static void ParseDict(const std::wstring &t, int lang, bool user) {
         bool vi = lang == 1;
         if (lang < 0) for (wchar_t c : l) if (c > 127) vi = true;
         sug.SetMode(vi);
-        sug.Add(l, n, user);
+        sug.Add(l, n, user, mine);
     }
 }
 static std::wstring ReadDat(const std::wstring &path) {
@@ -50,6 +52,29 @@ static std::wstring ReadDat(const std::wstring &path) {
     }
     return t;
 }
+static std::wstring SyncFile(bool vi, const std::wstring &pc) {
+    return syncDir + L"ukcn_" + (vi ? L"vi_" : L"en_") + pc + L".bin";
+}
+// Cộng số liệu của các PC khác; restore = lấy lại file của chính máy này
+static void SyncLoad(bool restore) {
+    syncBad = false;
+    if (syncDir.empty()) return;
+    for (int vi = 0; vi < 2; vi++) {
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW(SyncFile(vi != 0, L"*").c_str(), &fd);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        do {
+            bool self = !lstrcmpiW((syncDir + fd.cFileName).c_str(), SyncFile(vi != 0, PcName()).c_str());
+            if (self && !restore) continue;
+            std::string plain;
+            if (!Crypt(false, ReadAll(syncDir + fd.cFileName), plain)) { syncBad = true; continue; }
+            mine = self;
+            ParseDict(FromUtf8(plain.data(), (int)plain.size()), vi, true);
+            mine = true;
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+}
 static void LoadDict(const std::wstring &dir) {
     sug.dict.clear(); sug.other.clear();
     std::string seed = ReadAll(dir + L"seed.txt");  // thuật ngữ nạp sẵn
@@ -57,13 +82,22 @@ static void LoadDict(const std::wstring &dir) {
     ParseDict(ReadDat(dir + L"learned.dat"), -1, true);  // dữ liệu từ bản cũ
     ParseDict(ReadDat(dir + L"learned_vi.dat"), 1, true);
     ParseDict(ReadDat(dir + L"learned_en.dat"), 0, true);
+    bool fresh = GetFileAttributesW((dir + L"learned_vi.dat").c_str()) == INVALID_FILE_ATTRIBUTES
+              && GetFileAttributesW((dir + L"learned_en.dat").c_str()) == INVALID_FILE_ATTRIBUTES;
+    SyncLoad(fresh);
 }
 static void SaveOne(const std::wstring &path) {
     std::wstring t;
-    for (auto &p : sug.dict) if (p.second.used) t += p.first + L"\t" + std::to_wstring(p.second.used) + L"\n";
+    for (auto &p : sug.dict) if (p.second.own) t += p.first + L"\t" + std::to_wstring(p.second.own) + L"\n";
     if (t.empty()) return;
     std::string u(WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), 0, 0, 0, 0), 0);
     WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), &u[0], (int)u.size(), 0, 0);
+    std::string sealed;
+    // không ghi đè file cloud khi mật khẩu đang sai
+    if (!syncDir.empty() && !syncBad && Crypt(true, u, sealed)) {
+        HANDLE c = CreateFileW(SyncFile(sug.viet, PcName()).c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        if (c != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(c, sealed.data(), (DWORD)sealed.size(), &w, 0); CloseHandle(c); }
+    }
     DATA_BLOB in = {(DWORD)u.size(), (BYTE *)u.data()}, out = {};
     if (!CryptProtectData(&in, 0, 0, 0, 0, 0, &out)) return;
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);

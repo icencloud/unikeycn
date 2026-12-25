@@ -2,6 +2,7 @@
 // Dùng engine gõ của UniKey 3.6 (C) Pham Kim Long, giấy phép GPL v2+
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <winhttp.h>
 #include <string>
 #include <map>
@@ -52,10 +53,12 @@ static std::wstring ExeDir() {
     return std::wstring(p, n);
 }
 
+static std::wstring DataDir() { return syncDir.empty() ? ExeDir() : syncDir; }
+
 // macro.txt (UTF-8), mỗi dòng:  viết_tắt:nội dung
 static void LoadMacros() {
     macros.clear();
-    HANDLE f = CreateFileW((ExeDir() + L"macro.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    HANDLE f = CreateFileW((DataDir() + L"macro.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (f == INVALID_HANDLE_VALUE) return;
     static char buf[65536]; DWORD got = 0;
     ReadFile(f, buf, sizeof(buf), &got, 0); CloseHandle(f);
@@ -92,7 +95,9 @@ static void LoadMethod(int method) {
     engine.clearBuf();
 }
 
+static void PanelRefresh();
 static void UpdateTray(DWORD action) {
+    PanelRefresh();
     HDC screen = GetDC(0), dc = CreateCompatibleDC(screen);
     HBITMAP color = CreateCompatibleBitmap(screen, 16, 16), mask = CreateBitmap(16, 16, 1, 1, 0);
     HGDIOBJ old = SelectObject(dc, color);
@@ -532,9 +537,10 @@ static void Accept() {
     for (wchar_t t : text) {
         AddKey(in, n, 0, t, KEYEVENTF_UNICODE); AddKey(in, n, 0, t, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
     }
+    AddKey(in, n, VK_SPACE, 0, 0); AddKey(in, n, VK_SPACE, 0, KEYEVENTF_KEYUP);
     SendInput(n, in, sizeof(INPUT));
     sug.Add(h.text, 1);  // chọn gợi ý cũng tính là đã dùng
-    line = line.substr(0, line.size() - h.replace) + text;
+    line = line.substr(0, line.size() - h.replace) + text + L" ";
     engine.clearBuf(); word.clear(); HideSug();
 }
 
@@ -545,6 +551,9 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     DWORD vk = k->vkCode;
     bool ctrl = GetAsyncKeyState(VK_CONTROL) < 0, shift = GetAsyncKeyState(VK_SHIFT) < 0;
     bool isCtrl = vk == VK_LCONTROL || vk == VK_RCONTROL, isShift = vk == VK_LSHIFT || vk == VK_RSHIFT;
+
+    DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    if (pid == GetCurrentProcessId() && !hPrev) return CallNextHookEx(0, code, wp, lp);
 
     // Ctrl+Shift (không kèm phím khác) = bật/tắt tiếng Việt
     if (isCtrl || isShift) {
@@ -605,15 +614,16 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
                 AddKey(in, n, VK_BACK, 0, 0); AddKey(in, n, VK_BACK, 0, KEYEVENTF_KEYUP);
             }
             std::wstring text = expanded.substr(0, 4000);
-            if (c != L'\r') text += c;
+            if (c != L'\r' && c != L' ') text += c;
             for (wchar_t t : text) {
                 AddKey(in, n, 0, t, KEYEVENTF_UNICODE);
                 AddKey(in, n, 0, t, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
             }
+            if (c != L'\r') { AddKey(in, n, VK_SPACE, 0, 0); AddKey(in, n, VK_SPACE, 0, KEYEVENTF_KEYUP); }
             if (c == L'\r') { AddKey(in, n, VK_RETURN, 0, 0); AddKey(in, n, VK_RETURN, 0, KEYEVENTF_KEYUP); }
             SendInput(n, in, sizeof(INPUT));
             Reset();
-            if (c == L'\r') capState = 2; else if (c == L'.') capState = 1;
+            if (c == L'\r') capState = 2; else if (c == L'.') capState = 2;
             return 1;
         }
     }
@@ -694,6 +704,8 @@ static void ToggleAutoRun() {
     RegCloseKey(key);
 }
 
+#include "panel.h"
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_PREVIEW) {
         Preview *p = (Preview *)lp; pre = *p; delete p;
@@ -711,7 +723,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"autocap", REG_DWORD, &v, sizeof(v));
         return 0;
     }
-    if (m == WM_TIMER) { SaveDict(ExeDir()); return 0; }
+    if (m == WM_TIMER) {
+        SaveDict(ExeDir());
+        if (!syncDir.empty()) { LoadDict(ExeDir()); LoadMacros(); }  // nhận dữ liệu PC khác
+        return 0;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == 400) { ShowPanel(); return 0; }
     if (m == WM_COMMAND && LOWORD(wp) == 300) {
         LoadedSuggest = !LoadedSuggest; Reset();
         DWORD v = LoadedSuggest;
@@ -722,6 +739,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (MessageBoxW(h, L"Xóa toàn bộ từ đã học?", L"UniKey-CN", MB_YESNO | MB_ICONQUESTION) == IDYES) {
             for (const wchar_t *f : {L"learned.dat", L"learned_vi.dat", L"learned_en.dat"})
                 DeleteFileW((ExeDir() + f).c_str());
+            if (!syncDir.empty()) for (int vi = 0; vi < 2; vi++) DeleteFileW(SyncFile(vi != 0, PcName()).c_str());
             Reset(); LoadDict(ExeDir());
         }
         return 0;
@@ -739,8 +757,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         delete t; return 0;
     }
-    if (m == WM_TRAY && (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP)) {
+    if (m == WM_TRAY && lp == WM_LBUTTONUP) {  // click trái: đổi V/E
+        SendMessageW(h, WM_COMMAND, ID_VIET, 0);
+    } else if (m == WM_TRAY && lp == WM_RBUTTONUP) {
         HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, 0, 400, L"Bảng điều khiển...");
+        SetMenuDefaultItem(menu, 400, FALSE);
         AppendMenuW(menu, sh.vietKey ? MF_CHECKED : 0, ID_VIET, L"Tiếng Việt (Ctrl+Shift)");
         AppendMenuW(menu, sh.inMethod == TELEX_INPUT ? MF_CHECKED : 0, ID_TELEX, L"Telex");
         AppendMenuW(menu, sh.inMethod == VNI_INPUT ? MF_CHECKED : 0, ID_VNI, L"VNI");
@@ -772,7 +794,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         case ID_AUTORUN: ToggleAutoRun(); break;
         case ID_EXIT: UpdateTray(NIM_DELETE); PostQuitMessage(0); return 0;
         case ID_MACRO_EDIT:
-            ShellExecuteW(0, L"open", L"notepad.exe", (L"\"" + ExeDir() + L"macro.txt\"").c_str(), 0, SW_SHOW); break;
+            ShellExecuteW(0, L"open", L"notepad.exe", (L"\"" + DataDir() + L"macro.txt\"").c_str(), 0, SW_SHOW); break;
         case ID_MACRO_LOAD: LoadMacros(); Reset(); break;
         case ID_CONV: ConvertClipboard(CONV_CHARSET_TCVN3, CONV_CHARSET_UNIUTF8); break;
         case ID_CONV + 1: ConvertClipboard(CONV_CHARSET_VNIWIN, CONV_CHARSET_UNIUTF8); break;
@@ -787,10 +809,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetProcessDPIAware();
+    OleInitialize(0);
     CreateMutexW(0, FALSE, L"UniKeyCN_single");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     sh.vietKey = LoadSetting(L"viet", 1); sh.options.freeMarking = 1; sh.keyMode = UNICODE_CHARSET;
     LoadMethod(LoadSetting(L"method", TELEX_INPUT) == VNI_INPUT ? VNI_INPUT : TELEX_INPUT);
+    LoadSyncConfig();
     LoadMacros();
     WNDCLASSW wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = inst; wc.lpszClassName = L"UniKeyCN";
     RegisterClassW(&wc);
@@ -800,6 +824,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     pc.lpfnWndProc = PrevProc; pc.lpszClassName = L"UniKeyCNPrev"; RegisterClassW(&pc);
     WNDCLASSW sc = {}; sc.lpfnWndProc = SnipProc; sc.hInstance = inst; sc.lpszClassName = L"UniKeyCNSnip";
     sc.hCursor = LoadCursor(0, IDC_CROSS); RegisterClassW(&sc);
+    WNDCLASSW uc = {}; uc.lpfnWndProc = PanelProc; uc.hInstance = inst; uc.lpszClassName = L"UniKeyCNPanel";
+    uc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); uc.hCursor = LoadCursor(0, IDC_ARROW); RegisterClassW(&uc);
     hMain = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, 0, 0, inst, 0);
     UpdateTray(NIM_ADD);
     static std::wstring dir = ExeDir();

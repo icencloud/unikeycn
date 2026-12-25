@@ -34,7 +34,7 @@ inline std::vector<std::wstring> Split(const std::wstring &s) {
     return v;
 }
 
-struct Entry { std::wstring fold; int count, used; };  // used = số lần người dùng gõ
+struct Entry { std::wstring fold; int count, used, own; };  // used = số lần người dùng gõ
 struct Hit { std::wstring text; size_t replace; long score; };
 
 struct Suggester {
@@ -62,9 +62,10 @@ struct Suggester {
     }
     // đổi kho theo bộ gõ V/E
     void SetMode(bool v) { if (v != viet) { dict.swap(other); viet = v; } }
-    void Add(const std::wstring &t, int n, bool user = true) {
+    void Add(const std::wstring &t, int n, bool user = true, bool mine = true) {
         auto &e = dict[t];
         if (user) e.used = (std::min)(e.used + n, 100000);
+        if (user && mine) e.own = (std::min)(e.own + n, 100000);
         if (e.fold.empty()) e.fold = Fold(t);
         e.count = (std::min)(e.count + n, 100000);
     }

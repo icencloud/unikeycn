@@ -41,8 +41,10 @@ enum { WM_TRAY = WM_APP + 1, ID_VIET = 1, ID_TELEX, ID_VNI, ID_AUTORUN, ID_EXIT,
 static std::wstring word;  // từ đang gõ (đúng như trên màn hình), dùng cho gõ tắt
 static std::map<std::wstring, std::wstring> macros;
 static bool LoadedSuggest = true;
+static bool autoCap = true;
+static int capState = 2;  // 1 = vừa gõ . ! ?   2 = chữ kế tiếp viết hoa
 static std::wstring line;  // đoạn đang gõ, dùng cho gợi ý
-static void Reset() { engine.clearBuf(); word.clear(); line.clear(); HideSug(); }
+static void Reset() { capState = 0; engine.clearBuf(); word.clear(); line.clear(); HideSug(); }
 
 static std::wstring ExeDir() {
     wchar_t p[MAX_PATH]; DWORD n = GetModuleFileNameW(0, p, MAX_PATH);
@@ -531,6 +533,7 @@ static void Accept() {
         AddKey(in, n, 0, t, KEYEVENTF_UNICODE); AddKey(in, n, 0, t, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
     }
     SendInput(n, in, sizeof(INPUT));
+    sug.Add(h.text, 1);  // chọn gợi ý cũng tính là đã dùng
     line = line.substr(0, line.size() - h.replace) + text;
     engine.clearBuf(); word.clear(); HideSug();
 }
@@ -596,7 +599,7 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     // Gõ tắt: khi gặp dấu cách, Enter hoặc dấu câu
     if (c == L' ' || c == L'\r' || (!shift && (c == L'.' || c == L',' || c == L';')) ) {
         std::wstring expanded;
-        if (FindMacro(word, expanded)) {
+        if (sh.vietKey && FindMacro(word, expanded)) {
             int n = 0; ZeroMemory(in, sizeof(in));
             for (size_t i = 0; i < word.size(); i++) {
                 AddKey(in, n, VK_BACK, 0, 0); AddKey(in, n, VK_BACK, 0, KEYEVENTF_KEYUP);
@@ -610,11 +613,24 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
             if (c == L'\r') { AddKey(in, n, VK_RETURN, 0, 0); AddKey(in, n, VK_RETURN, 0, KEYEVENTF_KEYUP); }
             SendInput(n, in, sizeof(INPUT));
             Reset();
+            if (c == L'\r') capState = 2; else if (c == L'.') capState = 1;
             return 1;
         }
     }
+    // Tự viết hoa đầu câu
+    bool capped = false;
+    if (autoCap && capState == 2 && c >= L'a' && c <= L'z') { c -= 32; capped = true; }
+    if (c == L'\r') capState = 2;
+    else if (c == L'.' || c == L'!' || c == L'?') capState = 1;
+    else if (c == L' ') { if (capState) capState = 2; }
+    else capState = 0;
+
     if (sh.vietKey) { engine.process((unsigned char)c); if (c != 8) engine.fixUO(); }
     else { engine.backs = 0; engine.keysPushed = 0; }
+
+    if (capped && !engine.backs && !engine.keysPushed) {  // phím gốc là chữ thường: tự gửi chữ hoa
+        engine.keysPushed = 1; engine.uniPush[0] = c;
+    }
 
     // Cập nhật từ đang gõ
     bool passThrough = !engine.backs && !engine.keysPushed;
@@ -627,6 +643,7 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     if (word.size() > 40) word.clear();
 
     // Đoạn đang gõ: học khi xong một từ, gợi ý khi đang gõ
+    sug.SetMode(sh.vietKey != 0);
     bool suggest = LoadedSuggest && !secret;
     bool end = c == L' ' || c == L'\r' || c == L'\t' || (c < 128 && ispunct(c) && passThrough);
     if (c == 8) { if (passThrough && !line.empty()) line.pop_back(); }
@@ -638,7 +655,7 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
         if (c == L' ') line += c; else line.clear();
     } else if (c != 8) line += c;
     if (line.size() > 80) line.erase(0, line.size() - 60);
-    sug.viet = sh.vietKey != 0;
+    sug.SetMode(sh.vietKey != 0);
     if (suggest) ShowSug(line); else HideSug();
     if (passThrough) return CallNextHookEx(0, code, wp, lp);
 
@@ -688,6 +705,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"preview", REG_DWORD, &v, sizeof(v));
         return 0;
     }
+    if (m == WM_COMMAND && LOWORD(wp) == 302) {
+        autoCap = !autoCap;
+        DWORD v = autoCap;
+        RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"autocap", REG_DWORD, &v, sizeof(v));
+        return 0;
+    }
     if (m == WM_TIMER) { SaveDict(ExeDir()); return 0; }
     if (m == WM_COMMAND && LOWORD(wp) == 300) {
         LoadedSuggest = !LoadedSuggest; Reset();
@@ -697,7 +720,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (m == WM_COMMAND && LOWORD(wp) == 301) {
         if (MessageBoxW(h, L"Xóa toàn bộ từ đã học?", L"UniKey-CN", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-            DeleteFileW((ExeDir() + L"learned.dat").c_str()); Reset(); LoadDict(ExeDir());
+            for (const wchar_t *f : {L"learned.dat", L"learned_vi.dat", L"learned_en.dat"})
+                DeleteFileW((ExeDir() + f).c_str());
+            Reset(); LoadDict(ExeDir());
         }
         return 0;
     }
@@ -722,6 +747,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         AppendMenuW(menu, AutoRun() ? MF_CHECKED : 0, ID_AUTORUN, L"Khởi động cùng Windows");
         AppendMenuW(menu, LoadSetting(L"preview", 1) ? MF_CHECKED : 0, ID_PREVIEW, L"Xem lại trước khi dán (F8)");
         AppendMenuW(menu, 0, ID_PREVIEW + 10, L"Dịch chữ trong ảnh (Ctrl+Shift+F6)");
+        AppendMenuW(menu, autoCap ? MF_CHECKED : 0, 302, L"Tự viết hoa đầu câu");
         AppendMenuW(menu, LoadedSuggest ? MF_CHECKED : 0, 300, L"Gợi ý và học từ (Tab để nhận)");
         AppendMenuW(menu, 0, 301, L"Xóa dữ liệu đã học");
         AppendMenuW(menu, MF_SEPARATOR, 0, 0);
@@ -781,6 +807,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     LoadWords(dir + L"english.txt", sug.english);
     LoadWords(dir + L"english_common.txt", sug.common);
     LoadedSuggest = LoadSetting(L"suggest", 1) != 0;
+    autoCap = LoadSetting(L"autocap", 1) != 0;
     WNDCLASSW gc = {}; gc.lpfnWndProc = SugProc; gc.hInstance = inst; gc.lpszClassName = L"UniKeyCNSug";
     RegisterClassW(&gc);
     hSug = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, gc.lpszClassName, L"",

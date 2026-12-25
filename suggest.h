@@ -34,18 +34,18 @@ inline std::vector<std::wstring> Split(const std::wstring &s) {
     return v;
 }
 
-struct Entry { std::wstring fold; int count; };
+struct Entry { std::wstring fold; int count, used; };  // used = số lần người dùng gõ
 struct Hit { std::wstring text; size_t replace; long score; };
 
 struct Suggester {
-    std::map<std::wstring, Entry> dict;
+    std::map<std::wstring, Entry> dict, other;  // kho đang dùng / kho của chế độ kia
     std::vector<std::wstring> common, english;  // english phải được sắp xếp
     bool viet = true;
 
     // điền thêm từ tiếng Anh sau các gợi ý cá nhân
     void English(const std::wstring &line, std::vector<Hit> &hits) const {
         std::wstring w = line.substr(line.find_last_of(L' ') + 1);
-        if (w.size() < (viet ? 4u : 3u)) return;  // chế độ V: chờ 4 chữ cho đỡ nhiễu
+        if (viet || w.size() < 3) return;  // từ điển Anh chỉ dùng ở chế độ E
         for (auto &c : w) { c = Lower(c); if (c < L'a' || c > L'z') return; }
         auto add = [&](const std::wstring &t) {
             if (hits.size() >= 5 || t.size() <= w.size() || t.compare(0, w.size(), w)) return;
@@ -60,8 +60,11 @@ struct Suggester {
             [](const std::wstring &a, const std::wstring &b) { return a.size() < b.size(); });
         for (auto &t : more) add(t);
     }
-    void Add(const std::wstring &t, int n) {
+    // đổi kho theo bộ gõ V/E
+    void SetMode(bool v) { if (v != viet) { dict.swap(other); viet = v; } }
+    void Add(const std::wstring &t, int n, bool user = true) {
         auto &e = dict[t];
+        if (user) e.used = (std::min)(e.used + n, 100000);
         if (e.fold.empty()) e.fold = Fold(t);
         e.count = (std::min)(e.count + n, 100000);
     }
@@ -93,7 +96,7 @@ struct Suggester {
                 std::wstring low = tail; for (auto &c : low) c = Lower(c);
                 if (p.first == low) continue;
                 bool seen = false; for (auto &h : hits) seen |= h.text == p.first;
-                if (!seen) hits.push_back({p.first, tail.size(), p.second.count * (n == 3 ? 100L : n == 2 ? 20L : 1L)});
+                if (!seen) hits.push_back({p.first, tail.size(), p.second.used * (n == 3 ? 1000L : n == 2 ? 200L : 10L) + p.second.count});
             }
         }
         std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });

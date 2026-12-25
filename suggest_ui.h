@@ -24,42 +24,58 @@ static std::string ReadAll(const std::wstring &path) {
     while (ReadFile(f, buf, sizeof(buf), &got, 0) && got) s.append(buf, got);
     CloseHandle(f); return s;
 }
-// mỗi dòng: cụm từ[TAB số lần]
-static void ParseDict(const std::wstring &t, int def) {
+// mỗi dòng: cụm từ[TAB số lần]. lang: 1 = Việt, 0 = Anh, -1 = tự đoán theo dấu
+static void ParseDict(const std::wstring &t, int lang, bool user) {
     for (size_t a = 0, b; a < t.size(); a = b + 1) {
         b = t.find(L'\n', a); if (b == std::wstring::npos) b = t.size();
         std::wstring l = t.substr(a, b - a);
         if (!l.empty() && l.back() == L'\r') l.pop_back();
         if (!l.empty() && l[0] == 0xFEFF) l.erase(0, 1);
         size_t tab = l.find(L'\t');
-        int n = tab == std::wstring::npos ? def : _wtoi(l.c_str() + tab + 1);
+        int n = tab == std::wstring::npos ? 3 : _wtoi(l.c_str() + tab + 1);
         if (tab != std::wstring::npos) l.resize(tab);
-        if (!l.empty() && n > 0) sug.Add(l, n);
+        if (l.empty() || n <= 0) continue;
+        bool vi = lang == 1;
+        if (lang < 0) for (wchar_t c : l) if (c > 127) vi = true;
+        sug.SetMode(vi);
+        sug.Add(l, n, user);
     }
+}
+static std::wstring ReadDat(const std::wstring &path) {
+    std::string enc = ReadAll(path);
+    DATA_BLOB in = {(DWORD)enc.size(), (BYTE *)enc.data()}, out = {};
+    std::wstring t;
+    if (!enc.empty() && CryptUnprotectData(&in, 0, 0, 0, 0, 0, &out)) {
+        t = FromUtf8((char *)out.pbData, out.cbData); LocalFree(out.pbData);
+    }
+    return t;
 }
 static void LoadDict(const std::wstring &dir) {
-    sug.dict.clear();
-    std::string enc = ReadAll(dir + L"learned.dat");
-    DATA_BLOB in = {(DWORD)enc.size(), (BYTE *)enc.data()}, out = {};
-    if (!enc.empty() && CryptUnprotectData(&in, 0, 0, 0, 0, 0, &out)) {
-        ParseDict(FromUtf8((char *)out.pbData, out.cbData), 1); LocalFree(out.pbData);
-    }
+    sug.dict.clear(); sug.other.clear();
     std::string seed = ReadAll(dir + L"seed.txt");  // thuật ngữ nạp sẵn
-    std::wstring s = FromUtf8(seed.data(), (int)seed.size());
-    auto keep = sug.dict; sug.dict.clear(); ParseDict(s, 3);
-    for (auto &p : keep) sug.dict[p.first] = p.second;
+    ParseDict(FromUtf8(seed.data(), (int)seed.size()), -1, false);
+    ParseDict(ReadDat(dir + L"learned.dat"), -1, true);  // dữ liệu từ bản cũ
+    ParseDict(ReadDat(dir + L"learned_vi.dat"), 1, true);
+    ParseDict(ReadDat(dir + L"learned_en.dat"), 0, true);
 }
-static void SaveDict(const std::wstring &dir) {
+static void SaveOne(const std::wstring &path) {
     std::wstring t;
-    for (auto &p : sug.dict) t += p.first + L"\t" + std::to_wstring(p.second.count) + L"\n";
+    for (auto &p : sug.dict) if (p.second.used) t += p.first + L"\t" + std::to_wstring(p.second.used) + L"\n";
     if (t.empty()) return;
     std::string u(WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), 0, 0, 0, 0), 0);
     WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), &u[0], (int)u.size(), 0, 0);
     DATA_BLOB in = {(DWORD)u.size(), (BYTE *)u.data()}, out = {};
     if (!CryptProtectData(&in, 0, 0, 0, 0, 0, &out)) return;
-    HANDLE f = CreateFileW((dir + L"learned.dat").c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
     if (f != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(f, out.pbData, out.cbData, &w, 0); CloseHandle(f); }
     LocalFree(out.pbData);
+}
+static void SaveDict(const std::wstring &dir) {
+    bool mode = sug.viet;
+    sug.SetMode(true);  SaveOne(dir + L"learned_vi.dat");
+    sug.SetMode(false); SaveOne(dir + L"learned_en.dat");
+    sug.SetMode(mode);
+    DeleteFileW((dir + L"learned.dat").c_str());  // đã chuyển sang 2 file mới
 }
 
 static void LoadWords(const std::wstring &path, std::vector<std::wstring> &v) {

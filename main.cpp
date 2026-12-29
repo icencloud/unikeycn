@@ -196,8 +196,8 @@ static std::wstring HttpPost(const wchar_t *host, const std::wstring &path,
 }
 
 // azure.txt: dòng 1 = key, dòng 2 = region
-static bool AzureConfig(std::wstring &key, std::wstring &region) {
-    HANDLE f = CreateFileW((ExeDir() + L"azure.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+static bool AzureConfig(std::wstring &key, std::wstring &region, const wchar_t *file = L"azure.txt") {
+    HANDLE f = CreateFileW((ExeDir() + file).c_str(), GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (f == INVALID_HANDLE_VALUE) return false;
     char buf[512]; DWORD got = 0;
     ReadFile(f, buf, sizeof(buf), &got, 0); CloseHandle(f);
@@ -544,6 +544,9 @@ static void Accept() {
     engine.clearBuf(); word.clear(); HideSug();
 }
 
+enum { WM_DICTDONE = WM_APP + 20 };
+#include "dictation.h"
+
 static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
     KBDLLHOOKSTRUCT *k = (KBDLLHOOKSTRUCT *)lp;
     if (code != HC_ACTION || k->dwExtraInfo == MINE) return CallNextHookEx(0, code, wp, lp);
@@ -572,6 +575,8 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
             return 1;
         }
     }
+    if (recording && vk == VK_ESCAPE) { InterlockedExchange(&stopRec, 2); return 1; }
+    if (ctrl && shift && vk == VK_F9) { Reset(); ToggleDictation(); return 1; }
     if (ctrl && shift && vk == VK_F6) { Reset(); PostMessageW(hMain, WM_COMMAND, ID_PREVIEW + 10, 0); return 1; }
     if (ctrl && shift && (vk == VK_F8 || vk == VK_F7)) {
         Reset();
@@ -721,6 +726,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         autoCap = !autoCap;
         DWORD v = autoCap;
         RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"autocap", REG_DWORD, &v, sizeof(v));
+        return 0;
+    }
+    if (m == WM_DICTDONE) {
+        if (wp) Fail(L"Tạo file speech.txt cạnh UniKeyCN.exe: dòng 1 là key, dòng 2 là region của Azure Speech.");
+        else Reset();
         return 0;
     }
     if (m == WM_TIMER) {

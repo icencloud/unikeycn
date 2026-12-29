@@ -47,7 +47,7 @@ static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 static void ShowPanel() {
     if (hPanel) { SetForegroundWindow(hPanel); return; }
     hPanel = CreateWindowExW(0, L"UniKeyCNPanel", L"UniKey-CN", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-                             CW_USEDEFAULT, CW_USEDEFAULT, Px(400), Px(540), 0, 0, 0, 0);
+                             CW_USEDEFAULT, CW_USEDEFAULT, Px(400), Px(550), 0, 0, 0, 0);
     int y = 10;
     for (auto &c : CHECKS) { Child(hPanel, L"BUTTON", c.text, BS_AUTOCHECKBOX, 16, y, 340, 24, c.id); y += 26; }
     Child(hPanel, L"BUTTON", L"Sửa gõ tắt", 0, 16, 200, 112, 30, ID_MACRO_EDIT);
@@ -58,7 +58,7 @@ static void ShowPanel() {
     Child(hPanel, L"EDIT", L"", WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 16, 292, 352, 24, 501);
     Child(hPanel, L"BUTTON", L"Chọn thư mục và bật", 0, 16, 324, 170, 30, 502);
     Child(hPanel, L"BUTTON", L"Tắt đồng bộ", 0, 198, 324, 170, 30, 503);
-    Child(hPanel, L"STATIC", L"Phím tắt:\nCtrl+Shift+F8  dịch ô chat sang tiếng Trung\nCtrl+Shift+F7  dịch chữ bôi đen\nCtrl+Shift+F6  dịch chữ trong ảnh\nTab  nhận gợi ý", 0, 16, 370, 352, 100, 0);
+    Child(hPanel, L"STATIC", L"Phím tắt:\nCtrl+Shift+F8  dịch ô chat sang tiếng Trung\nCtrl+Shift+F7  dịch chữ bôi đen\nCtrl+Shift+F6  dịch chữ trong ảnh\nCtrl+Shift+F9  đọc chính tả (VN/EN)\nTab  nhận gợi ý", 0, 16, 370, 352, 110, 0);
     PanelRefresh();
     ShowWindow(hPanel, SW_SHOW);
     SetForegroundWindow(hPanel);

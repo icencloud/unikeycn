@@ -18,13 +18,15 @@ jobs:
       - name: Setup Rust (MSVC)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: "Clone tinyasr (partial + sparse: src, include, Cargo.toml)"
+      - name: "Clone tinyasr (partial + sparse: src, include, Cargo.toml, models vi/silero)"
         shell: bash
         run: |
           git clone --filter=blob:none --no-checkout --depth 1 https://github.com/dkaraush/tinyasr.git tinyasr-src
           cd tinyasr-src
-          git sparse-checkout set --no-cone src include Cargo.toml
+          git sparse-checkout set --no-cone src include Cargo.toml models/vi.tzf.gz models/silero_vad.onnx.gz
           git checkout
+          python -c "import gzip; [open(d,'wb').write(gzip.open(s,'rb').read()) for s,d in [('models/vi.tzf.gz','models/vi.tzf'),('models/silero_vad.onnx.gz','models/silero_vad.onnx')]]"
+          ls -la models/vi.tzf models/silero_vad.onnx
 
       - name: Build tinyasr c-api (staticlib)
         shell: cmd
@@ -54,6 +56,19 @@ jobs:
         run: |
           if not exist UniKeyCN.exe (echo MISSING_EXE & exit /b 1)
           dir UniKeyCN.exe
+
+      - name: Build ASR harness (console)
+        shell: cmd
+        run: |
+          cl /nologo /O2 /EHsc /utf-8 /std:c++17 /I. test\asr_harness.cpp /Fe:asr_harness.exe /link /SUBSYSTEM:CONSOLE user32.lib gdi32.lib shell32.lib advapi32.lib winhttp.lib windowsapp.lib crypt32.lib ole32.lib uuid.lib bcrypt.lib winmm.lib tinyasr.lib ws2_32.lib userenv.lib ntdll.lib synchronization.lib dbghelp.lib
+          if errorlevel 1 exit /b 1
+          dir asr_harness.exe
+
+      - name: Run ASR harness (parser + real wrapper transcription)
+        shell: cmd
+        run: |
+          asr_harness.exe tinyasr-src\models\vi.tzf tinyasr-src\models\silero_vad.onnx test\vi_sample.wav
+          if errorlevel 1 exit /b 1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

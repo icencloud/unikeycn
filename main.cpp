@@ -728,11 +728,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         RegSetKeyValueW(HKEY_CURRENT_USER, CFG, L"autocap", REG_DWORD, &v, sizeof(v));
         return 0;
     }
-    if (m == WM_DICTDONE) {
-        if (wp) Fail(L"Tạo file speech.txt cạnh UniKeyCN.exe: dòng 1 là key, dòng 2 là region của Azure Speech.");
-        else Reset();
-        return 0;
-    }
+    if (m == WM_DICTDONE) { Reset(); return 0; }
     if (m == WM_TIMER) {
         SaveDict(ExeDir());
         if (!syncDir.empty()) { LoadDict(ExeDir()); LoadMacros(); }  // nhận dữ liệu PC khác

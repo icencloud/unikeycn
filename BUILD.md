@@ -1,3 +1,10 @@
+# v15
+- Model ASR nạp trong luồng phụ, không còn nạp trong hook bàn phím.
+- Đọc chính tả theo chế độ: V = models/vi.tzf, E = models/en-es-it-pt.tzf.
+- dictation.log không còn ghi nội dung đã đọc.
+- Artifact là thư mục đầy đủ (exe, dữ liệu, models, giấy phép).
+- tinyasr hiện là GPL-3.0-or-later (không phải Apache-2.0 như ghi ở dưới).
+
 # UniKeyCN v14 — build notes
 
 ## Sửa lỗi v14 (2 bug)

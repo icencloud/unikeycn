@@ -12,12 +12,21 @@
 #include "tinyasr.h"
 #include "asr_core.h"   // AsrW2U8 / AsrU8ToW / AsrWordsToW / AsrTranscribe (parser đã sửa)
 
-static const wchar_t *ASR_VER = L"v14";
+static const wchar_t *ASR_VER = L"v15";
 
 static volatile LONG recording = 0, stopRec = 0;  // stopRec: 1 = gửi, 2 = hủy
 static HWND hRec;
-static tinyasr_models *gAsr = 0;
-static bool gAsrTried = false;
+static tinyasr_models *gAsr[2] = {0, 0};  // [0] = tiếng Anh, [1] = tiếng Việt
+struct DictJob { HWND target; bool vi; };
+
+static const wchar_t *ModelFile(bool vi) { return vi ? L"models\\vi.tzf" : L"models\\en-es-it-pt.tzf"; }
+
+static bool FileAttrOk(const std::wstring &p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+static bool ModelFilesExist(bool vi) {
+    std::wstring dir = ExeDir();
+    return FileAttrOk(dir + ModelFile(vi)) && FileAttrOk(dir + L"models\\silero_vad.onnx");
+}
 
 static void DictFail(const wchar_t *msg) { MessageBoxW(0, msg, L"UniKey-CN dictation", MB_TOPMOST | MB_ICONWARNING); }
 
@@ -51,36 +60,25 @@ static DWORD FileSizeW(const std::wstring &p) {
     return sz;
 }
 
-// Nạp model một lần (lazy). Trả true nếu sẵn sàng; err mô tả lỗi.
-static bool AsrReady(std::wstring &err) {
-    if (gAsr) return true;
-    if (gAsrTried) { err = L"Model ASR không nạp được (xem lỗi trước)."; return false; }
-    gAsrTried = true;
+// Nạp model một lần (lazy), CHỈ gọi từ DictThread (không bao giờ từ hook bàn phím). Trả true nếu sẵn sàng; err mô tả lỗi.
+static bool AsrReady(bool vi, std::wstring &err) {
+    if (gAsr[vi]) return true;
     std::wstring dir = ExeDir();
-    std::wstring asrPath = dir + L"models\\vi.tzf";
+    std::wstring asrPath = dir + ModelFile(vi);
     std::wstring vadPath = dir + L"models\\silero_vad.onnx";
     std::wstring paraPath = dir + L"models\\tinypar.tpar";
-    DictLog(L"=== AsrReady (%s) ===", ASR_VER);
-    DictLog(L"exe dir: %s", dir.c_str());
-    DictLog(L"model path: %s (%u bytes)", asrPath.c_str(), FileSizeW(asrPath));
-    DictLog(L"vad   path: %s (%u bytes)", vadPath.c_str(), FileSizeW(vadPath));
-    if (GetFileAttributesW(asrPath.c_str()) == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesW(vadPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        err = L"Thiếu model ASR. Tạo thư mục models cạnh UniKeyCN.exe chứa vi.tzf và silero_vad.onnx (tải từ github.com/dkaraush/tinyasr, thư mục models).";
-        DictLog(L"AsrReady: missing model files");
-        return false;
-    }
+    DictLog(L"=== AsrReady (%s) model %u bytes, vad %u bytes ===", ASR_VER, FileSizeW(asrPath), FileSizeW(vadPath));
     char ebuf[256] = {0};
     std::string a = AsrW2U8(asrPath), v = AsrW2U8(vadPath);
-    gAsr = tinyasr_load_file(a.c_str(), v.c_str(), ebuf, sizeof(ebuf));
-    if (!gAsr) {
+    gAsr[vi] = tinyasr_load_file(a.c_str(), v.c_str(), ebuf, sizeof(ebuf));
+    if (!gAsr[vi]) {
         err = L"Lỗi nạp model: " + AsrU8ToW(ebuf, strlen(ebuf));
         DictLog(L"AsrReady: tinyasr_load_file failed: %hs", ebuf);
         return false;
     }
     if (GetFileAttributesW(paraPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         std::string p = AsrW2U8(paraPath);
-        tinyasr_set_para_file(gAsr, p.c_str(), ebuf, sizeof(ebuf));
+        tinyasr_set_para_file(gAsr[vi], p.c_str(), ebuf, sizeof(ebuf));
         DictLog(L"AsrReady: loaded optional tinypar.tpar");
     }
     DictLog(L"AsrReady: model loaded OK");
@@ -136,7 +134,7 @@ static void ResampleTo16kMono(const short *src, size_t frames, WORD nCh, DWORD r
     }
 }
 
-static void Dictate(HWND target) {
+static void Dictate(HWND target, bool vi) {
     const DWORD RATE = 16000;
     DictLog(L"=== dictation start (%s) ===", ASR_VER);
 
@@ -214,10 +212,11 @@ static void Dictate(HWND target) {
 
     if (pcm.size() < RATE / 2) { DictLog(L"too short (<0.5s), skip"); return; }  // ngắn hơn 0,5 giây
 
-    SetWindowTextW(hRec, L"  Đang nhận dạng...");
-    std::wstring text = AsrTranscribe(gAsr, pcm, "vi");
-    std::wstring sample = text.size() > 80 ? text.substr(0, 80) : text;
-    DictLog(L"ASR text length=%lu sample=[%s]", (unsigned long)text.size(), sample.c_str());
+    SetWindowTextW(hRec, vi ? L"  Đang nhận dạng..." : L"  Recognizing...");
+    std::wstring err;
+    if (!AsrReady(vi, err)) { DictFail(err.c_str()); return; }
+    std::wstring text = AsrTranscribe(gAsr[vi], pcm, vi ? "vi" : "en");
+    DictLog(L"ASR %hs text length=%lu", vi ? "vi" : "en", (unsigned long)text.size());  // không ghi nội dung
     if (text.empty()) { DictFail(L"Không nhận được chữ (hãy thử lại, nói to và rõ hơn)."); return; }
     if (GetForegroundWindow() != target) { SetClip(text); DictFail(L"Cửa sổ đã đổi. Chữ nằm trong clipboard, bấm Ctrl+V để dán."); return; }
     for (wchar_t c : text + L" ") {
@@ -229,22 +228,27 @@ static void Dictate(HWND target) {
 }
 
 static DWORD WINAPI DictThread(LPVOID p) {
-    HWND target = (HWND)p;
-    Dictate(target);
+    DictJob *j = (DictJob *)p;
+    if (ModelFilesExist(j->vi)) Dictate(j->target, j->vi);
+    else {
+        std::wstring m = L"Thiếu model. Cần trong thư mục models cạnh UniKeyCN.exe: silero_vad.onnx và ";
+        DictFail((m + (ModelFile(j->vi) + 7)).c_str());
+    }
+    delete j;
     ShowWindowAsync(hRec, SW_HIDE);
     InterlockedExchange(&recording, 0);
     return 0;
 }
 
+// Gọi từ hook bàn phím: không được làm việc gì chậm ở đây
 static void ToggleDictation() {
     if (recording) { InterlockedCompareExchange(&stopRec, 1, 0); return; }
-    std::wstring err;
-    if (!AsrReady(err)) { DictFail(err.c_str()); return; }
     if (!hRec) hRec = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"",
                                       WS_POPUP | WS_BORDER | SS_CENTERIMAGE, 0, 0, Px(320), Px(34), 0, 0, 0, 0);
-    SetWindowTextW(hRec, L"  ● Đang nghe (VN, offline). Ctrl+Shift+F9 để xong");
+    bool vi = sh.vietKey != 0;
+    SetWindowTextW(hRec, vi ? L"  ● Đang nghe (VN, offline). Ctrl+Shift+F9 để xong" : L"  ● Listening (EN, offline). Ctrl+Shift+F9 to finish");
     POINT pt; GetCursorPos(&pt);
     SetWindowPos(hRec, HWND_TOPMOST, pt.x + 12, pt.y + 16, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     stopRec = 0; recording = 1;
-    CloseHandle(CreateThread(0, 0, DictThread, (LPVOID)GetForegroundWindow(), 0, 0));
+    CloseHandle(CreateThread(0, 0, DictThread, new DictJob{GetForegroundWindow(), vi}, 0, 0));
 }

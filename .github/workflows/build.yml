@@ -23,11 +23,11 @@ jobs:
         run: |
           git clone --filter=blob:none --no-checkout --depth 1 https://github.com/dkaraush/tinyasr.git tinyasr-src
           cd tinyasr-src
-          git sparse-checkout set --no-cone src include Cargo.toml models/vi.tzf.gz models/en-es-it-pt.tzf.gz models/silero_vad.onnx.gz LICENSE
+          git sparse-checkout set --no-cone src include Cargo.toml models/vi.tzf.gz models/silero_vad.onnx.gz LICENSE
           git checkout
-          python -c "import gzip; [open(d,'wb').write(gzip.open(s,'rb').read()) for s,d in [('models/vi.tzf.gz','models/vi.tzf'),('models/en-es-it-pt.tzf.gz','models/en-es-it-pt.tzf'),('models/silero_vad.onnx.gz','models/silero_vad.onnx')]]"
+          python -c "import gzip; [open(d,'wb').write(gzip.open(s,'rb').read()) for s,d in [('models/vi.tzf.gz','models/vi.tzf'),('models/silero_vad.onnx.gz','models/silero_vad.onnx')]]"
           echo "tinyasr commit:" && git rev-parse HEAD
-          ls -la models/en-es-it-pt.tzf models/vi.tzf models/silero_vad.onnx
+          ls -la models/vi.tzf models/silero_vad.onnx
 
       - name: Build tinyasr c-api (staticlib)
         shell: cmd
@@ -78,7 +78,7 @@ jobs:
           for %%f in (UniKeyCN.exe macro.txt seed.txt exclude.txt english.txt english_common.txt english_license.txt) do copy %%f dist\ || exit /b 1
           copy tinyasr-src\LICENSE dist\LICENSE.txt || exit /b 1
           copy engine\gpl.txt dist\GPL-2.0.txt || exit /b 1
-          for %%f in (vi.tzf en-es-it-pt.tzf silero_vad.onnx) do copy tinyasr-src\models\%%f dist\models\ || exit /b 1
+          for %%f in (vi.tzf silero_vad.onnx) do copy tinyasr-src\models\%%f dist\models\ || exit /b 1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

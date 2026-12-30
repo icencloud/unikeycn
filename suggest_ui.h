@@ -160,7 +160,8 @@ static LRESULT CALLBACK SugProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
             FillRect(dc, &r, GetSysColorBrush(i == sel ? COLOR_HIGHLIGHT : COLOR_WINDOW));
             SetTextColor(dc, GetSysColor(i == sel ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
             r.left = 8;
-            DrawTextW(dc, hits[i].text.c_str(), -1, &r, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            std::wstring item = std::to_wstring(i + 1) + L".  " + hits[i].text;
+            DrawTextW(dc, item.c_str(), -1, &r, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         }
         EndPaint(h, &ps); return 0;
     }

@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include "hotkeys.h"
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include <winhttp.h>
 #include <string>
 #include <map>
@@ -98,6 +100,9 @@ static void LoadMethod(int method) {
 static void PanelRefresh();
 static void UpdateTray(DWORD action) {
     PanelRefresh();
+    static int lastViet = -1;  // mọi cách đổi V/E đều đi qua đây
+    if (lastViet >= 0 && lastViet != (sh.vietKey != 0) && LoadSetting(L"sound", 1)) ToggleSound(sh.vietKey != 0);
+    lastViet = sh.vietKey != 0;
     HDC screen = GetDC(0), dc = CreateCompatibleDC(screen);
     HBITMAP color = CreateCompatibleBitmap(screen, 16, 16), mask = CreateBitmap(16, 16, 1, 1, 0);
     HGDIOBJ old = SelectObject(dc, color);
@@ -112,7 +117,7 @@ static void UpdateTray(DWORD action) {
     NOTIFYICONDATAW n = {sizeof(n)};
     n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     n.uCallbackMessage = WM_TRAY; n.hIcon = CreateIconIndirect(&ii);
-    lstrcpyW(n.szTip, L"UniKey-CN | Ctrl+Shift+F8: dịch Trung");
+    lstrcpyW(n.szTip, L"UniKey-CN | click: đổi V/E");
     Shell_NotifyIconW(action, &n);
     DestroyIcon(n.hIcon); DeleteObject(bg); DeleteObject(color); DeleteObject(mask);
     DeleteDC(dc); ReleaseDC(0, screen);
@@ -576,13 +581,23 @@ static LRESULT CALLBACK KeyProc(int code, WPARAM wp, LPARAM lp) {
         }
     }
     if (recording && vk == VK_ESCAPE) { InterlockedExchange(&stopRec, 2); return 1; }
-    if (ctrl && shift && vk == VK_F9) { Reset(); ToggleDictation(); return 1; }
-    if (ctrl && shift && vk == VK_F6) { Reset(); PostMessageW(hMain, WM_COMMAND, ID_PREVIEW + 10, 0); return 1; }
-    if (ctrl && shift && (vk == VK_F8 || vk == VK_F7)) {
+    int action = FindHotkey(vk, ctrl, shift, GetAsyncKeyState(VK_MENU) < 0);
+    if (action == HK_VE) { SendNotifyMessageW(hMain, WM_COMMAND, ID_VIET, 0); return 1; }
+    if (action == HK_DICT) { Reset(); ToggleDictation(); return 1; }
+    if (action == HK_OCR) { Reset(); PostMessageW(hMain, WM_COMMAND, ID_PREVIEW + 10, 0); return 1; }
+    if (action == HK_ZH || action == HK_SEL) {
         Reset();
         if (!InterlockedExchange(&busy, 1))
-            CloseHandle(CreateThread(0, 0, TranslateThread, (LPVOID)(INT_PTR)(vk == VK_F7), 0, 0));
+            CloseHandle(CreateThread(0, 0, TranslateThread, (LPVOID)(INT_PTR)(action == HK_SEL), 0, 0));
         return 1;
+    }
+    if (!hits.empty() && !shift && GetForegroundWindow() == lastFg) {
+        int num = vk >= '1' && vk <= '5' ? (int)vk - '1' : vk >= VK_NUMPAD1 && vk <= VK_NUMPAD5 ? (int)vk - VK_NUMPAD1 : -1;
+        // VNI dùng số để bỏ dấu nên cần giữ Ctrl. Số đang được chọn sẵn thì gõ bình thường.
+        bool needCtrl = sh.vietKey && sh.inMethod == VNI_INPUT;
+        if (num >= 0 && num < (int)hits.size() && num != sel && ctrl == needCtrl && GetAsyncKeyState(VK_MENU) >= 0) {
+            sel = num; InvalidateRect(hSug, 0, TRUE); return 1;
+        }
     }
     if (!hits.empty() && !ctrl && !shift && GetForegroundWindow() == lastFg) {
         if (vk == VK_TAB) { Accept(); return 1; }
@@ -774,7 +789,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         AppendMenuW(menu, sh.inMethod == VNI_INPUT ? MF_CHECKED : 0, ID_VNI, L"VNI");
         AppendMenuW(menu, AutoRun() ? MF_CHECKED : 0, ID_AUTORUN, L"Khởi động cùng Windows");
         AppendMenuW(menu, LoadSetting(L"preview", 1) ? MF_CHECKED : 0, ID_PREVIEW, L"Xem lại trước khi dán (F8)");
-        AppendMenuW(menu, 0, ID_PREVIEW + 10, L"Dịch chữ trong ảnh (Ctrl+Shift+F6)");
+        AppendMenuW(menu, 0, ID_PREVIEW + 10, (L"Dịch chữ trong ảnh\t" + HotkeyName(HK_OCR)).c_str());
         AppendMenuW(menu, autoCap ? MF_CHECKED : 0, 302, L"Tự viết hoa đầu câu");
         AppendMenuW(menu, LoadedSuggest ? MF_CHECKED : 0, 300, L"Gợi ý và học từ (Tab để nhận)");
         AppendMenuW(menu, 0, 301, L"Xóa dữ liệu đã học");
@@ -815,6 +830,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SetProcessDPIAware();
+    INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_HOTKEY_CLASS | ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&icc);
+    LoadHotkeys();
     OleInitialize(0);
     CreateMutexW(0, FALSE, L"UniKeyCN_single");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
@@ -831,7 +849,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WNDCLASSW sc = {}; sc.lpfnWndProc = SnipProc; sc.hInstance = inst; sc.lpszClassName = L"UniKeyCNSnip";
     sc.hCursor = LoadCursor(0, IDC_CROSS); RegisterClassW(&sc);
     WNDCLASSW uc = {}; uc.lpfnWndProc = PanelProc; uc.hInstance = inst; uc.lpszClassName = L"UniKeyCNPanel";
-    uc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); uc.hCursor = LoadCursor(0, IDC_ARROW); RegisterClassW(&uc);
+    uc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH); uc.hCursor = LoadCursor(0, IDC_ARROW); RegisterClassW(&uc);
     hMain = CreateWindowW(wc.lpszClassName, L"", 0, 0, 0, 0, 0, 0, 0, inst, 0);
     UpdateTray(NIM_ADD);
     static std::wstring dir = ExeDir();

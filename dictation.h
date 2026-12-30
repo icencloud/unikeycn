@@ -16,10 +16,10 @@ static const wchar_t *ASR_VER = L"v15";
 
 static volatile LONG recording = 0, stopRec = 0;  // stopRec: 1 = gửi, 2 = hủy
 static HWND hRec;
-static tinyasr_models *gAsr[2] = {0, 0};  // [0] = tiếng Anh, [1] = tiếng Việt
+static tinyasr_models *gAsr[2] = {0, 0};  // chỉ dùng [1] = tiếng Việt
 struct DictJob { HWND target; bool vi; };
 
-static const wchar_t *ModelFile(bool vi) { return vi ? L"models\\vi.tzf" : L"models\\en-es-it-pt.tzf"; }
+static const wchar_t *ModelFile(bool vi) { (void)vi; return L"models\\vi.tzf"; }
 
 static bool FileAttrOk(const std::wstring &p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
@@ -212,7 +212,7 @@ static void Dictate(HWND target, bool vi) {
 
     if (pcm.size() < RATE / 2) { DictLog(L"too short (<0.5s), skip"); return; }  // ngắn hơn 0,5 giây
 
-    SetWindowTextW(hRec, vi ? L"  Đang nhận dạng..." : L"  Recognizing...");
+    SetWindowTextW(hRec, (L"  ● Đang nghe. " + HotkeyName(HK_DICT) + L" để xong, Esc hủy").c_str());
     std::wstring err;
     if (!AsrReady(vi, err)) { DictFail(err.c_str()); return; }
     std::wstring text = AsrTranscribe(gAsr[vi], pcm, vi ? "vi" : "en");
@@ -245,7 +245,7 @@ static void ToggleDictation() {
     if (recording) { InterlockedCompareExchange(&stopRec, 1, 0); return; }
     if (!hRec) hRec = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"",
                                       WS_POPUP | WS_BORDER | SS_CENTERIMAGE, 0, 0, Px(320), Px(34), 0, 0, 0, 0);
-    bool vi = sh.vietKey != 0;
+    const bool vi = true;  // chỉ đọc chính tả tiếng Việt
     SetWindowTextW(hRec, vi ? L"  ● Đang nghe (VN, offline). Ctrl+Shift+F9 để xong" : L"  ● Listening (EN, offline). Ctrl+Shift+F9 to finish");
     POINT pt; GetCursorPos(&pt);
     SetWindowPos(hRec, HWND_TOPMOST, pt.x + 12, pt.y + 16, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);

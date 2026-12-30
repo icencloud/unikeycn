@@ -80,5 +80,20 @@ cl /nologo /O2 /EHsc /MT /utf-8 /Iengine /Ivn main.cpp ocr.obj engine\vietkey.cp
 3. Ctrl+Shift+F9 = đọc chính tả tiếng Việt **offline** (model nạp lần đầu ~ vài giây).
 4. OCR chữ Hán cần Windows có gói ngôn ngữ "Chinese (Simplified, China)" (như cũ).
 
+## Kết quả build v14 (đã sửa 2 bug)
+- Repo `icencloud/unikeycn`, commit `3ebecd4` (main). Run GH Actions `52614094808` — **success** (~1m39s).
+- `UniKeyCN.exe` — **1.437.696 bytes** · `PE32+ executable (GUI) x86-64`.
+- Test harness trên Windows chạy đạt:
+  ```
+  [PASS] no-space  [PASS] with-space  [PASS] escapes
+  [PASS] join      [PASS] vi         [PASS] no-join-space
+  == parser tests done (fail=0) ==
+  model loaded, version=10 langs=1
+  audio: 63652 samples (3.98s)
+  TRANSCRIBE=[Xin chào các bạn, đây là bộ gõ tiếng Việt chạy hoàn toàn trên máy tính.]
+  [PASS] transcription contains expected Vietnamese text
+  ```
+- Kiểm chuỗi tiếng Việt trong exe (UTF-16LE, không mojibake): `Không tìm thấy micro`, `Đang nghe (VN, offline)`, `Không nhận được chữ`, `tiếng Việt` → đều FOUND đúng dấu.
+
 ## Gửi Zalo
 - Zip gồm `UniKeyCN_v13_build.zip` (exe + data + model ~44 MB). Nếu bridge giới hạn dung lượng, tách riêng `UniKeyCN_v13_models.zip` (models/) và `UniKeyCN_v13_app.zip` (exe + data).
